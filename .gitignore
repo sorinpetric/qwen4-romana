@@ -1,0 +1,11 @@
+__pycache__/
+venv/
+dex/
+date/*/
+!date/
+*.jsonl
+*.json
+*.log
+*.safetensors
+server-*/
+STOP
