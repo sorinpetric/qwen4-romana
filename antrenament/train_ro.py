@@ -1,12 +1,13 @@
 """Antrenament LoRA de limba romana pentru Qwen4-35B-A3B (oQ8e) pe Mac, cu codul de model al oMLX.
 LoRA pe atentie, Gated DeltaNet si expertul comun (ca reparatiile maghiara/poloneza); expertii rutati, n-gram,
 viziunea si MTP raman inghetati. Se poate opri (Ctrl+C / SIGTERM) si relua de unde a ramas.
+--init <folder>: porneste din adaptorul altei etape (acelasi rang), daca nu exista deja puncte salvate.
 Date: fisier jsonl cu {"text": "..."} (text continuu) sau {"messages": [...]} (conversatie; pierdere doar pe raspuns).
 Rulare cu Python-ul din oMLX (vezi ruleaza.sh)."""
 import argparse,glob,json,math,os,random,re,shutil,signal,sys,time
 ap=argparse.ArgumentParser()
 for a,d in [("--model",os.path.join(os.environ.get("QWEN_MODEL_DIR",os.path.expanduser("~/models")),"Qwen4-35B-A3B-oQ8e-mtp")),("--data",""),("--out",""),("--steps",20),("--lr",1e-4),("--rank",16),
-            ("--alpha",32.0),("--accum",4),("--max-len",1024),("--save-every",50),("--mem-cap",150.0),("--seed",0),("--min-layer",0)]:
+            ("--alpha",32.0),("--accum",4),("--max-len",1024),("--save-every",50),("--mem-cap",150.0),("--seed",0),("--min-layer",0),("--init","")]:
     ap.add_argument(a,default=d,type=type(d))
 A=ap.parse_args()
 import mlx.core as mx,mlx.nn as nn,mlx.optimizers as optim
@@ -43,6 +44,7 @@ def encode(tok,row):
     if "text" in row:
         ids=tok.encode(row["text"],add_special_tokens=False)[:A.max_len];return ids,[(1,len(ids))]
     msgs=row["messages"];kw=dict(tokenize=True,enable_thinking=False)
+    if row.get("tools"):kw["tools"]=row["tools"]
     p=tok.apply_chat_template(msgs[:-1],add_generation_prompt=True,**kw);full=tok.apply_chat_template(msgs,add_generation_prompt=False,**kw)
     p=list(p[0] if p and isinstance(p[0],list) else p);full=list(full[0] if full and isinstance(full[0],list) else full)
     full=full[:A.max_len];return full,[(len(p),len(full))]
@@ -65,6 +67,8 @@ def main():
         st=json.load(open(os.path.join(last[-1],"state.json")));step,cursor=st["step"],st["cursor"]
         model.load_weights(os.path.join(last[-1],"adapters.safetensors"),strict=False)
         opt.state=tree_unflatten(list(mx.load(os.path.join(last[-1],"optimizer.safetensors")).items()));print("reluat de la pasul",step,flush=True)
+    elif A.init:
+        model.load_weights(os.path.join(A.init,"adapters.safetensors"),strict=False);print("pornit din adaptorul",A.init,flush=True)
     def lr_at(s):
         w=max(1,int(0.05*A.steps));return A.lr*(s/w if s<w else 0.1+0.9*0.5*(1+math.cos(math.pi*(s-w)/max(1,A.steps-w))))
     def loss_fn(m,ids,pos,tgt):
